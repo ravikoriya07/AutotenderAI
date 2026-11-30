@@ -970,6 +970,7 @@ function normalizeSharedItem(item){
   }
   return {
     id: item.id || '',
+    item_key: item.item_key || item.itemKey || '',
     ref: item.ref || '',
     desc: item.desc || '',
     display_name: displayName,
@@ -1448,12 +1449,9 @@ function showSplitResults(){
   updateSplitResultSummary();
   renderSplitTradeList();
   renderSplitPreview(splitActiveTrade);
-  if(revisionResults){
-    updateRevisionBadge();
-    switchResultTab('revision');
-  } else {
-    switchResultTab('schedule');
-  }
+  // Always open on Full Schedule. Revision Diff opens only after a compare (runRevisionCompare).
+  updateRevisionBadge();
+  switchResultTab('schedule');
   updateRevBtn();
 }
 
@@ -1581,6 +1579,7 @@ function renderSplitPreview(id){
         '<div style="padding:7px 8px;font-size:11px;text-align:center;color:#888">'+globalRow+'</div>'+
         '<div style="padding:7px 8px;font-size:11px;font-weight:600;color:#1B3A6B;text-align:center">'+esc(item.ref)+'</div>'+
         '<div style="padding:7px 8px;font-size:11px;color:#333;line-height:1.4">'+
+          (item.source_sheet?'<span style="font-size:10px;font-weight:700;color:#1B3A6B;background:#E8EEF8;border:1px solid rgba(27,58,107,.2);padding:1px 6px;border-radius:8px;margin-right:6px">Sheet: '+esc(item.source_sheet)+'</span>':'')+
           (isSharedItemRef(item.ref)?'<span style="font-size:10px;font-weight:700;color:var(--amber);background:var(--amber-bg);border:1px solid rgba(196,123,0,.25);padding:1px 6px;border-radius:8px;margin-right:6px">SHARED</span>':'')+
           esc(item.desc)+
           (item.note?'<div style="font-size:10.5px;color:var(--amber);margin-top:2px;font-style:italic">'+esc(item.note)+'</div>':'')+
@@ -1751,6 +1750,181 @@ function sharedItemsLatestFirst(){
   });
 }
 
+// ── EDIT SHARED ITEM: trade and overarching trade in one popup ─────
+function sharedEditLine(item){
+  var found = null;
+  sowScheduleSheets.forEach(function(sheetTab){
+    (sheetTab.items || []).forEach(function(row){
+      if(!found && row.item_key === item.item_key) found = row;
+    });
+  });
+  return found;
+}
+
+function closeSharedEdit(){
+  var node = document.getElementById('sow-shared-edit-modal');
+  if(node) node.remove();
+  document.removeEventListener('keydown', onSharedEditKey);
+}
+
+function onSharedEditKey(e){
+  if(e.key === 'Escape') closeSharedEdit();
+}
+
+function openSharedEdit(item){
+  if(!item || !item.item_key){
+    sowToast('error', 'This shared item cannot be edited because its line key is missing.');
+    return;
+  }
+  if(getSchedulePendingCount() > 0){
+    sowToast('warning', 'Apply or discard the pending Full Schedule changes first.');
+    return;
+  }
+  closeSharedEdit();
+
+  var line = sharedEditLine(item);
+  var originalTrade = line && line.tradeId ? line.tradeId : '';
+  var originalOverarching = line && line.overarching_trade ? line.overarching_trade : '';
+  if(!originalTrade){
+    var leadTrade = (item.trades || []).filter(function(t){ return t.lead; })[0];
+    originalTrade = leadTrade ? sharedTradeId(leadTrade) : '';
+  }
+
+  var modal = document.createElement('div');
+  modal.id = 'sow-shared-edit-modal';
+  modal.className = 'sow-shared-add';
+  var panel = document.createElement('div');
+  panel.className = 'sow-shared-add__panel';
+
+  var title = document.createElement('div');
+  title.className = 'sow-shared-add__title';
+  title.textContent = 'Edit shared item';
+  var subtitle = document.createElement('p');
+  subtitle.className = 'sow-shared-add__subtitle';
+  subtitle.textContent = (item.ref ? item.ref + ' ' : '') + (item.desc || 'Shared item');
+
+  var overLabel = document.createElement('label');
+  overLabel.className = 'sow-shared-add__label';
+  overLabel.textContent = 'Overarching Trade';
+  var overSel = document.createElement('select');
+  overSel.className = 'sow-shared-add__control';
+
+  var tradeLabel = document.createElement('label');
+  tradeLabel.className = 'sow-shared-add__label';
+  tradeLabel.textContent = 'Trade Allocation';
+  var tradeSel = document.createElement('select');
+  tradeSel.className = 'sow-shared-add__control';
+  tradeSel.innerHTML = splitTrades.map(function(t){
+    return '<option value="'+escQ(t.id)+'">'+esc(t.label)+'</option>';
+  }).join('');
+  tradeSel.value = originalTrade;
+  fillOverarchingSelect(overSel, tradeSel.value, originalOverarching);
+
+  var status = document.createElement('div');
+  status.className = 'sow-shared-add__status';
+  status.hidden = true;
+  var statusText = document.createElement('span');
+  statusText.textContent = 'Saving…';
+  status.appendChild(statusText);
+
+  var actions = document.createElement('div');
+  actions.className = 'sow-shared-add__actions';
+  var cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'sow-shared-add__cancel';
+  cancel.textContent = 'Cancel';
+  cancel.onclick = closeSharedEdit;
+  var save = document.createElement('button');
+  save.type = 'button';
+  save.className = 'sow-shared-add__save';
+  save.textContent = 'Save';
+  save.disabled = true;
+  actions.appendChild(cancel);
+  actions.appendChild(save);
+
+  // Only the fields that differ from the saved line are sent.
+  function sharedEditRequest(){
+    var request = {};
+    var key = item.item_key;
+    if(tradeSel.value && tradeSel.value !== originalTrade){
+      request.changes = {};
+      request.changes[key] = tradeSel.value;
+    }
+    if(overSel.value && overSel.value !== originalOverarching){
+      request.overarching_changes = {};
+      request.overarching_changes[key] = overSel.value;
+    }
+    return request;
+  }
+
+  function updateSharedEditSave(){
+    var request = sharedEditRequest();
+    save.disabled = !(request.changes || request.overarching_changes);
+  }
+
+  tradeSel.onchange = function(){
+    fillOverarchingSelect(overSel, tradeSel.value, '');
+    updateSharedEditSave();
+  };
+  overSel.onchange = updateSharedEditSave;
+
+  save.onclick = async function(){
+    var request = sharedEditRequest();
+    if(!request.changes && !request.overarching_changes) return;
+    if(!sowProjectJobId){
+      window.dispatchEvent(new CustomEvent('sow-needs-project'));
+      sowToast('error', 'Select a project before editing shared items.');
+      return;
+    }
+    var jobId = sowProjectJobId;
+    save.disabled = true;
+    cancel.disabled = true;
+    status.hidden = false;
+    try {
+      if(typeof window.patchSowAllocations !== 'function'){
+        throw new Error('Allocation API is not available. Please refresh the page.');
+      }
+      var response = await window.patchSowAllocations(jobId, request);
+      if(jobId !== sowProjectJobId) return;
+      if(response && response.not_found && response.not_found.length){
+        throw new Error('This line was not found in the schedule. Reload the page and try again.');
+      }
+      // Reload from GET /sow/split, as Apply Changes does; fall back to the save response.
+      var reloaded = null;
+      try {
+        if(typeof window.fetchSavedSowSplit === 'function') reloaded = await window.fetchSavedSowSplit(jobId);
+      } catch(reloadError) {
+        console.error('[schedule-of-works] GET /sow/split after shared edit failed', reloadError);
+      }
+      if(jobId !== sowProjectJobId) return;
+      applyAllocationResponse(reloaded && reloaded.tabs ? reloaded : response);
+      closeSharedEdit();
+      sowToast('success', 'Shared item updated.');
+    } catch(e) {
+      sowToast('error', e && e.message ? e.message : 'Could not save the change.');
+      cancel.disabled = false;
+      status.hidden = true;
+      updateSharedEditSave();
+    }
+  };
+
+  panel.appendChild(title);
+  panel.appendChild(subtitle);
+  panel.appendChild(overLabel);
+  panel.appendChild(overSel);
+  panel.appendChild(tradeLabel);
+  panel.appendChild(tradeSel);
+  panel.appendChild(status);
+  panel.appendChild(actions);
+  modal.appendChild(panel);
+  modal.addEventListener('click', function(e){
+    if(e.target === modal && !cancel.disabled) closeSharedEdit();
+  });
+  document.addEventListener('keydown', onSharedEditKey);
+  document.body.appendChild(modal);
+  updateSharedEditSave();
+}
+
 function renderSharedItems(){
   var panel=el('shared-items-panel');
   if(!panel) return;
@@ -1809,6 +1983,15 @@ function renderSharedItems(){
     editBtn.style.cssText='flex-shrink:0;background:transparent;border:1px solid var(--border);border-radius:4px;padding:5px 10px;font-size:12px;font-weight:600;cursor:pointer;color:var(--text-mid);font-family:DM Sans,sans-serif';
     editBtn.setAttribute('data-item-id', item.id);
     editBtn.onclick=function(){ openAddSharedTrade(item); };
+    var sharedEditBtn=document.createElement('button');
+    sharedEditBtn.type='button';
+    sharedEditBtn.title='Edit trade and overarching trade';
+    sharedEditBtn.setAttribute('aria-label','Edit trade and overarching trade');
+    sharedEditBtn.innerHTML='&#9998;';
+    sharedEditBtn.style.cssText='flex-shrink:0;background:transparent;border:1px solid var(--border);border-radius:4px;padding:4px 9px;font-size:13px;cursor:pointer;color:var(--text-mid);font-family:DM Sans,sans-serif';
+    sharedEditBtn.disabled=!item.item_key;
+    sharedEditBtn.onclick=function(){ openSharedEdit(item); };
+    hdr.appendChild(sharedEditBtn);
     hdr.appendChild(editBtn);
     card.appendChild(hdr);
 
