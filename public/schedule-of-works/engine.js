@@ -1961,35 +1961,47 @@ function renderSharedItems(){
     card.style.cssText='background:var(--white);border:1px solid var(--border);border-radius:8px;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,.05);margin-bottom:16px';
 
     // Card header
+    // Neutral summary chips; the lead trade keeps a small amber star so the header stays calm.
     var tradeBadges=item.trades.map(function(t){
-      var col=resolveSharedTradeColor(t.trade);
-      return '<span style="font-size:11px;padding:2px 8px;border-radius:10px;font-weight:600;background:'+col+'18;color:'+col+';border:1px solid '+col+'28">'+(t.lead?'&#9733; ':'')+esc(t.trade)+'</span>';
+      return '<span style="font-size:11.5px;padding:2px 9px;border-radius:12px;font-weight:500;background:var(--white);color:var(--text-mid);border:1px solid var(--border);white-space:nowrap">'+(t.lead?'<span style="color:var(--amber)">&#9733;</span> ':'')+esc(t.trade)+'</span>';
     }).join(' ');
 
-    var title = (item.display_name && String(item.display_name).trim()) ? String(item.display_name).trim() : item.desc;
+    // Title is the item description; display_name (group label) is shown as a muted line above the trades.
+    var desc = String(item.desc || '').trim();
+    var groupLabel = String(item.display_name || '').trim();
+    var title = desc || groupLabel;
+    var labelLine = (groupLabel && groupLabel !== title)
+      ? '<div style="font-size:12px;color:var(--text-light);line-height:1.4;margin-top:3px;overflow-wrap:anywhere">'+esc(groupLabel)+'</div>'
+      : '';
     var hdr=document.createElement('div');
-    hdr.style.cssText='padding:13px 18px;background:var(--bg);border-bottom:1px solid var(--border);display:flex;align-items:flex-start;gap:14px';
+    // Neutral header: white with a hairline divider, so the colour stays on the trade rows only.
+    hdr.style.cssText='padding:14px 18px;background:var(--white);border-bottom:1px solid var(--border);display:flex;align-items:flex-start;gap:14px';
     hdr.innerHTML='<span style="font-size:11px;font-weight:700;color:var(--text-light);background:var(--white);border:1px solid var(--border);padding:3px 8px;border-radius:4px;flex-shrink:0;margin-top:1px">'+esc(item.ref)+'</span>'+
-      '<div style="flex:1">'+
-        '<div style="font-size:13.5px;font-weight:600;color:var(--text);line-height:1.4" title="'+esc(item.desc)+'">'+esc(title)+'</div>'+
+      '<div style="flex:1;min-width:0">'+
+        '<div style="font-size:13.5px;font-weight:600;color:var(--text);line-height:1.4;overflow-wrap:anywhere" title="'+esc(title)+'">'+esc(title)+'</div>'+
+        labelLine+
         '<div style="margin-top:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">'+
-          '<span style="font-size:11px;font-weight:700;color:var(--amber);background:var(--amber-bg);border:1px solid rgba(196,123,0,.2);padding:2px 8px;border-radius:10px">&#9888; '+item.trades.length+' trade'+(item.trades.length===1?'':'s')+'</span>'+
+          '<span style="font-size:11.5px;font-weight:600;color:var(--text-light);background:var(--bg);border:1px solid var(--border);padding:2px 9px;border-radius:12px;white-space:nowrap">'+item.trades.length+' trade'+(item.trades.length===1?'':'s')+'</span>'+
           tradeBadges+
         '</div>'+
       '</div>';
 
+    var headerBtnCss='flex-shrink:0;white-space:nowrap;background:var(--white);border:1px solid var(--border);border-radius:4px;padding:5px 10px;font-size:12px;font-weight:600;cursor:pointer;color:var(--text-mid);font-family:DM Sans,sans-serif';
     var editBtn=document.createElement('button');
-    editBtn.textContent='Add';
-    editBtn.style.cssText='flex-shrink:0;background:transparent;border:1px solid var(--border);border-radius:4px;padding:5px 10px;font-size:12px;font-weight:600;cursor:pointer;color:var(--text-mid);font-family:DM Sans,sans-serif';
+    editBtn.type='button';
+    editBtn.textContent='Add trade';
+    editBtn.title='Add a supporting trade to this item';
+    editBtn.style.cssText=headerBtnCss;
     editBtn.setAttribute('data-item-id', item.id);
     editBtn.onclick=function(){ openAddSharedTrade(item); };
     var sharedEditBtn=document.createElement('button');
     sharedEditBtn.type='button';
-    sharedEditBtn.title='Edit trade and overarching trade';
+    sharedEditBtn.innerHTML='&#9998; Edit';
+    sharedEditBtn.title=item.item_key ? 'Change the trade and overarching trade for this item' : 'Cannot edit: this line has no item key';
     sharedEditBtn.setAttribute('aria-label','Edit trade and overarching trade');
-    sharedEditBtn.innerHTML='&#9998;';
-    sharedEditBtn.style.cssText='flex-shrink:0;background:transparent;border:1px solid var(--border);border-radius:4px;padding:4px 9px;font-size:13px;cursor:pointer;color:var(--text-mid);font-family:DM Sans,sans-serif';
+    sharedEditBtn.style.cssText=headerBtnCss;
     sharedEditBtn.disabled=!item.item_key;
+    if(!item.item_key) sharedEditBtn.style.cssText+=';opacity:.45;cursor:not-allowed';
     sharedEditBtn.onclick=function(){ openSharedEdit(item); };
     hdr.appendChild(sharedEditBtn);
     hdr.appendChild(editBtn);
